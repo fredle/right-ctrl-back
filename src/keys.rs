@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Strings, fill};
+
 pub const VK_SHIFT_L: u16 = 0xA0;
 pub const VK_SHIFT_R: u16 = 0xA1;
 pub const VK_LWIN: u16 = 0x5B;
@@ -55,13 +57,13 @@ pub enum Kind {
 impl Kind {
     pub const ALL: [Kind; 5] = [Kind::RightCtrl, Kind::Menu, Kind::Media, Kind::Key, Kind::Launch];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, t: &Strings) -> &'static str {
         match self {
             Kind::RightCtrl => "Right Ctrl",
-            Kind::Menu => "Menu key",
-            Kind::Media => "A media key",
-            Kind::Key => "Any single key",
-            Kind::Launch => "Launch an app",
+            Kind::Menu => t.kind_menu,
+            Kind::Media => t.kind_media,
+            Kind::Key => t.kind_key,
+            Kind::Launch => t.kind_launch,
         }
     }
 
@@ -70,7 +72,7 @@ impl Kind {
         match self {
             Kind::RightCtrl => Target::RightCtrl,
             Kind::Menu => Target::Menu,
-            Kind::Media => Target::Media(MEDIA_KEYS[0].0),
+            Kind::Media => Target::Media(MEDIA_KEYS[0]),
             Kind::Key => Target::Key(0x7B), // F12 until the user picks one
             Kind::Launch => Target::Launch(String::new()),
         }
@@ -99,11 +101,11 @@ impl Target {
     }
 
     /// Short human description, used in the status line.
-    pub fn describe(&self) -> String {
+    pub fn describe(&self, t: &Strings) -> String {
         match self {
-            Target::Launch(p) if p.trim().is_empty() => "Launch an app (none chosen yet)".into(),
-            Target::Launch(p) => format!("Launch {}", p.trim()),
-            other => other.key().map(vk_name).unwrap_or_default(),
+            Target::Launch(p) if p.trim().is_empty() => t.launch_none.into(),
+            Target::Launch(p) => fill(t.launch_path, &[("path", p.trim())]),
+            other => other.key().map(|vk| vk_name(vk, t)).unwrap_or_default(),
         }
     }
 
@@ -113,15 +115,8 @@ impl Target {
     }
 }
 
-pub const MEDIA_KEYS: [(u16, &str); 7] = [
-    (0xB3, "Play / Pause"),
-    (0xB0, "Next track"),
-    (0xB1, "Previous track"),
-    (0xB2, "Stop"),
-    (0xAD, "Mute"),
-    (0xAF, "Volume up"),
-    (0xAE, "Volume down"),
-];
+/// The media keys the AI key can become (names come from `Strings::media_name`).
+pub const MEDIA_KEYS: [u16; 7] = [0xB3, 0xB0, 0xB1, 0xB2, 0xAD, 0xAF, 0xAE];
 
 /// Keys that need the extended-key flag when sent.
 pub fn is_extended(vk: u16) -> bool {
@@ -138,9 +133,9 @@ pub fn is_extended(vk: u16) -> bool {
 }
 
 /// Readable name for a virtual-key code.
-pub fn vk_name(vk: u16) -> String {
-    if let Some((_, n)) = MEDIA_KEYS.iter().find(|(v, _)| *v == vk) {
-        return (*n).to_string();
+pub fn vk_name(vk: u16, t: &Strings) -> String {
+    if let Some(n) = t.media_name(vk) {
+        return n.to_string();
     }
     let s: String = match vk {
         0x08 => "Backspace".into(),
@@ -200,7 +195,7 @@ pub fn vk_name(vk: u16) -> String {
         0xDC => "\\".into(),
         0xDD => "]".into(),
         0xDE => "'".into(),
-        _ => format!("Key 0x{vk:02X}"),
+        _ => fill(t.unknown_key, &[("code", &format!("{vk:02X}"))]),
     };
     s
 }
@@ -208,15 +203,17 @@ pub fn vk_name(vk: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Lang;
 
     #[test]
     fn names() {
-        assert_eq!(vk_name(VK_F23), "F23");
-        assert_eq!(vk_name(0x70), "F1");
-        assert_eq!(vk_name(0x41), "A");
-        assert_eq!(vk_name(VK_RCONTROL), "Right Ctrl");
-        assert_eq!(vk_name(0xB3), "Play / Pause");
-        assert_eq!(vk_name(0xFE), "Key 0xFE");
+        let t = Lang::En.strings();
+        assert_eq!(vk_name(VK_F23, t), "F23");
+        assert_eq!(vk_name(0x70, t), "F1");
+        assert_eq!(vk_name(0x41, t), "A");
+        assert_eq!(vk_name(VK_RCONTROL, t), "Right Ctrl");
+        assert_eq!(vk_name(0xB3, t), "Play / Pause");
+        assert_eq!(vk_name(0xFE, t), "Key 0xFE");
     }
 
     #[test]

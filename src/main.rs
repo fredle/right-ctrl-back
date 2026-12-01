@@ -12,6 +12,7 @@ mod feedback;
 mod theme;
 mod engine;
 mod hook;
+mod i18n;
 mod keys;
 mod settings;
 mod startup;

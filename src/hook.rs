@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::engine::{Action, Engine};
+use crate::i18n::{self, fill};
 use crate::keys::{self, Target};
 
 /// Tags our own injected events so the hook can ignore them.
@@ -113,6 +114,11 @@ impl Shared {
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::SeqCst);
+        self.refresh_tray();
+    }
+
+    /// Redraws the tray icon's tooltip, after a pause or a language change.
+    pub fn refresh_tray(&self) {
         let hwnd = self.tray_hwnd.load(Ordering::SeqCst);
         if hwnd != 0 {
             unsafe { PostMessageW(hwnd as HWND, WM_REFRESH, 0, 0) };
@@ -297,10 +303,9 @@ fn handle_key(vk: u16, message: u32) -> bool {
         let repeat = down && *last == Some(vk);
         *last = if down { Some(vk) } else { None };
         if !repeat {
-            shared.push_log(
-                false,
-                format!("{} {}", keys::vk_name(vk), if down { "down" } else { "up" }),
-            );
+            let t = i18n::current().strings();
+            let template = if down { t.key_down } else { t.key_up };
+            shared.push_log(false, fill(template, &[("name", &keys::vk_name(vk, t))]));
         }
     }
 
@@ -309,11 +314,12 @@ fn handle_key(vk: u16, message: u32) -> bool {
     let outcome = lock(&c.engine).on_key(vk, down, enabled, &target);
 
     if tester && !outcome.actions.is_empty() {
+        let t = i18n::current().strings();
         for a in &outcome.actions {
             let text = match a {
-                Action::KeyDown(v) => format!("{} down", keys::vk_name(*v)),
-                Action::KeyUp(v) => format!("{} up", keys::vk_name(*v)),
-                Action::Launch(p) => format!("Launch {p}"),
+                Action::KeyDown(v) => fill(t.key_down, &[("name", &keys::vk_name(*v, t))]),
+                Action::KeyUp(v) => fill(t.key_up, &[("name", &keys::vk_name(*v, t))]),
+                Action::Launch(p) => fill(t.launch_path, &[("path", p)]),
             };
             // The mask tap is plumbing, not something to show.
             if matches!(a, Action::KeyDown(crate::engine::MASK_VK) | Action::KeyUp(crate::engine::MASK_VK)) {
@@ -392,7 +398,8 @@ unsafe fn tray_icon(hwnd: isize, message: u32, paused: bool) {
         nid.uCallbackMessage = WM_TRAY;
         // The icon embedded by build.rs has resource id 1.
         nid.hIcon = LoadIconW(GetModuleHandleW(null()), 1 as *const u16);
-        let tip = if paused { "Right Ctrl Back (paused)" } else { "Right Ctrl Back" };
+        let t = i18n::current().strings();
+        let tip = if paused { t.tray_tip_paused } else { t.tray_tip };
         for (i, c) in tip.encode_utf16().take(100).enumerate() {
             nid.szTip[i] = c;
         }
@@ -464,9 +471,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 unsafe fn tray_menu(hwnd: HWND, paused: bool) {
     unsafe {
         let menu = CreatePopupMenu();
-        let toggle = wide(if paused { "Resume" } else { "Pause" });
-        let show = wide("Open Right Ctrl Back");
-        let quit_label = wide("Quit");
+        let t = i18n::current().strings();
+        let toggle = wide(if paused { t.tray_resume } else { t.tray_pause });
+        let show = wide(t.tray_open);
+        let quit_label = wide(t.tray_quit);
         AppendMenuW(menu, MF_STRING, ID_TOGGLE, toggle.as_ptr());
         AppendMenuW(menu, MF_STRING, ID_SHOW, show.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());

@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use eframe::egui;
 
 use crate::hook::{self, HookState, Shared};
+use crate::i18n::{self, Lang, Strings, fill};
 use crate::keys::{self, Kind, MEDIA_KEYS, Target};
 
 const WIDTH: f32 = 520.0;
@@ -42,36 +43,55 @@ pub struct App {
     /// "What would make this better?" (src/feedback.rs).
     feedback: crate::feedback::Feedback,
     shared: Arc<Shared>,
+    lang: Lang,
+    t: &'static Strings,
 }
 
 /// One line saying what the app is doing right now.
-pub fn status_line(state: HookState, paused: bool, target: &Target) -> (String, bool) {
+pub fn status_line(state: HookState, paused: bool, target: &Target, t: &Strings) -> (String, bool) {
     match state {
-        HookState::Starting => ("Starting...".into(), true),
-        HookState::Failed => (
-            "Could not start the keyboard hook. Another program may be blocking it.".into(),
-            false,
-        ),
-        HookState::Running if paused => ("Paused - the AI key behaves as Windows sends it.".into(), true),
-        HookState::Running if target.incomplete() => (
-            "Waiting for you to choose a program to launch.".into(),
+        HookState::Starting => (t.status_starting.into(), true),
+        HookState::Failed => (t.status_failed.into(), false),
+        HookState::Running if paused => (t.status_paused.into(), true),
+        HookState::Running if target.incomplete() => (t.status_waiting.into(), true),
+        HookState::Running => (
+            fill(t.status_active, &[("target", &target.describe(t))]),
             true,
         ),
-        HookState::Running => (format!("Active - the AI key now acts as: {}", target.describe()), true),
     }
 }
 
 impl App {
     fn new(ctx: egui::Context) -> Self {
         let settings = crate::settings::load();
+        let lang = settings.language.unwrap_or_else(Lang::system);
+        i18n::set_current(lang);
+        crate::theme::install_fonts(&ctx, &[lang, Lang::system()]);
         crate::startup::apply(settings.start_with_windows);
         let shared = hook::start(ctx, settings.target.clone());
         Self {
             settings,
             version: crate::update::current_version(),
-            feedback: Default::default(),
+            feedback: {
+                let mut f = crate::feedback::Feedback::default();
+                f.set_texts(lang.feedback_texts());
+                f
+            },
             shared,
+            lang,
+            t: lang.strings(),
         }
+    }
+
+    fn set_language(&mut self, lang: Lang, ctx: &egui::Context) {
+        self.lang = lang;
+        self.t = lang.strings();
+        i18n::set_current(lang);
+        self.feedback.set_texts(lang.feedback_texts());
+        crate::theme::install_fonts(ctx, &[lang, Lang::system()]);
+        self.shared.refresh_tray();
+        self.settings.language = Some(lang);
+        crate::settings::save(&self.settings);
     }
 
     fn set_target(&mut self, t: Target) {
@@ -88,13 +108,14 @@ impl App {
     }
 
     fn main_ui(&mut self, ui: &mut egui::Ui) {
+        let t = self.t;
         ui.heading("Right Ctrl Back");
-        ui.label("Turn the AI key back into Right Ctrl, or anything else you choose.");
+        ui.label(t.tagline);
         ui.add_space(8.0);
 
         // Status + pause.
         let paused = self.shared.paused.load(Ordering::SeqCst);
-        let (text, ok) = status_line(self.shared.state(), paused, &self.settings.target);
+        let (text, ok) = status_line(self.shared.state(), paused, &self.settings.target, t);
         ui.horizontal(|ui| {
             if ok {
                 ui.label(text);
@@ -103,11 +124,11 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            let label = if paused { "Resume  (Ctrl+P)" } else { "Pause  (Ctrl+P)" };
+            let label = if paused { t.resume_btn } else { t.pause_btn };
             if ui.button(label).clicked() {
                 self.toggle_pause();
             }
-            if ui.button("Quit  (Ctrl+Q)").clicked() {
+            if ui.button(t.quit_btn).clicked() {
                 hook::quit();
             }
         });
@@ -124,34 +145,29 @@ impl App {
         ui.separator();
         let mut start = self.settings.start_with_windows;
         if ui
-            .checkbox(&mut start, "Start with Windows")
-            .on_hover_text("Starts hidden in the notification area when you sign in, so the AI key is always remapped.")
+            .checkbox(&mut start, t.start_with_windows)
+            .on_hover_text(t.start_hint)
             .changed()
         {
             self.settings.start_with_windows = start;
             crate::startup::apply(start);
             crate::settings::save(&self.settings);
         }
-        ui.weak(
-            "Closing this window keeps Right Ctrl Back running in the notification area; \
-             right-click its icon to pause or quit.",
-        );
-        ui.weak(
-            "Limitation: Windows does not let a normal app see or send keys in windows \
-             running as administrator, so the AI key is not remapped while one has focus.",
-        );
+        ui.weak(t.tray_note);
+        ui.weak(t.admin_limit);
     }
 
     fn target_ui(&mut self, ui: &mut egui::Ui) {
-        ui.strong("When I press the AI key, send");
+        let t = self.t;
+        ui.strong(t.target_heading);
         let mut target = self.settings.target.clone();
         let mut kind = target.kind();
         egui::ComboBox::from_id_salt("kind")
-            .selected_text(kind.label())
+            .selected_text(kind.label(t))
             .width(220.0)
             .show_ui(ui, |ui| {
                 for k in Kind::ALL {
-                    ui.selectable_value(&mut kind, k, k.label());
+                    ui.selectable_value(&mut kind, k, k.label(t));
                 }
             });
         if kind != target.kind() {
@@ -161,18 +177,18 @@ impl App {
 
         match &mut target {
             Target::RightCtrl => {
-                ui.weak("A real, held Right Ctrl. Works with Shift, Alt and any other key.");
+                ui.weak(t.right_ctrl_hint);
             }
             Target::Menu => {
-                ui.weak("The context-menu key (opens the right-click menu from the keyboard).");
+                ui.weak(t.menu_hint);
             }
             Target::Media(vk) => {
                 egui::ComboBox::from_id_salt("media")
-                    .selected_text(keys::vk_name(*vk))
+                    .selected_text(keys::vk_name(*vk, t))
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        for (v, name) in MEDIA_KEYS {
-                            ui.selectable_value(vk, v, name);
+                        for v in MEDIA_KEYS {
+                            ui.selectable_value(vk, v, t.media_name(v).unwrap_or_default());
                         }
                     });
             }
@@ -184,29 +200,26 @@ impl App {
                 }
                 let capturing = self.shared.capturing.load(Ordering::SeqCst);
                 ui.horizontal(|ui| {
-                    ui.label(format!("Key: {}", keys::vk_name(*vk)));
-                    let label = if capturing { "Press a key... (Esc cancels)" } else { "Choose key" };
+                    ui.label(fill(t.key_label, &[("name", &keys::vk_name(*vk, t))]));
+                    let label = if capturing { t.press_key } else { t.choose_key };
                     if ui.button(label).clicked() {
                         self.shared.capturing.store(!capturing, Ordering::SeqCst);
                     }
                 });
-                ui.weak("Held down for as long as the AI key is held. Win and Shift keys cannot be chosen.");
+                ui.weak(t.key_hint);
             }
             Target::Launch(path) => {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(path)
-                            .hint_text(r"notepad.exe, C:\Tools\app.exe, or https://...")
+                            .hint_text(t.launch_hint)
                             .desired_width(300.0),
                     );
                 });
                 if path.trim().is_empty() {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        "Enter a program, file or web address to open.",
-                    );
+                    ui.colored_label(ui.visuals().warn_fg_color, t.launch_empty);
                 } else {
-                    ui.weak("Opens once each time you press the AI key.");
+                    ui.weak(t.launch_note);
                 }
             }
         }
@@ -214,22 +227,20 @@ impl App {
     }
 
     fn tester_ui(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Key tester");
+        let t = self.t;
+        ui.strong(t.tester_heading);
         let on = self.shared.tester_on.load(Ordering::SeqCst);
         ui.horizontal(|ui| {
-            if ui.button(if on { "Stop tester" } else { "Start tester" }).clicked() {
+            if ui.button(if on { t.stop_tester } else { t.start_tester }).clicked() {
                 self.shared.tester_on.store(!on, Ordering::SeqCst);
                 self.shared.clear_log();
             }
-            if on && ui.button("Clear").clicked() {
+            if on && ui.button(t.clear).clicked() {
                 self.shared.clear_log();
             }
         });
         if !on {
-            ui.weak(
-                "Shows what your keyboard sends and what Right Ctrl Back sends instead. \
-                 While it is on, every key you press is listed here (kept only in memory).",
-            );
+            ui.weak(t.tester_info);
             return;
         }
         let lines = self.shared.log_snapshot();
@@ -239,15 +250,19 @@ impl App {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if lines.is_empty() {
-                    ui.weak("Press the AI key, or any other key.");
+                    ui.weak(t.tester_empty);
                 }
                 for l in lines {
                     ui.horizontal(|ui| {
+                        let tag = if l.emitted {
+                            egui::RichText::new(t.log_sent).strong()
+                        } else {
+                            egui::RichText::new(t.log_keyboard).weak()
+                        };
+                        ui.add_sized([88.0, 18.0], egui::Label::new(tag));
                         if l.emitted {
-                            ui.strong("sent    ");
                             ui.label(l.text);
                         } else {
-                            ui.weak("keyboard");
                             ui.weak(l.text);
                         }
                     });
@@ -256,20 +271,37 @@ impl App {
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {
+        let t = self.t;
         ui.horizontal(|ui| {
             let mut auto_update = self.settings.auto_update;
             if ui
-                .checkbox(&mut auto_update, "Automatically update")
-                .on_hover_text("Checks for new versions about once a day and installs them in the background.")
+                .checkbox(&mut auto_update, t.auto_update)
+                .on_hover_text(t.auto_update_hint)
                 .changed()
             {
                 self.settings.auto_update = auto_update;
                 crate::settings::save(&self.settings);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut chosen = self.lang;
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(self.lang.name())
+                    .show_ui(ui, |ui| {
+                        for lang in Lang::ALL {
+                            ui.selectable_value(&mut chosen, lang, lang.name());
+                        }
+                    })
+                    .response
+                    .on_hover_text(t.language);
+                if chosen != self.lang {
+                    self.set_language(chosen, ui.ctx());
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            self.feedback.link(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(format!("v{}", self.version));
-                ui.add_space(8.0);
-                self.feedback.link(ui);
             });
         });
     }
@@ -307,22 +339,25 @@ mod tests {
 
     #[test]
     fn status_active() {
-        let (s, ok) = status_line(HookState::Running, false, &Target::RightCtrl);
+        let t = Lang::En.strings();
+        let (s, ok) = status_line(HookState::Running, false, &Target::RightCtrl, t);
         assert!(ok);
         assert!(s.contains("Right Ctrl"));
     }
 
     #[test]
     fn status_paused_and_failed() {
-        let (s, _) = status_line(HookState::Running, true, &Target::RightCtrl);
+        let t = Lang::En.strings();
+        let (s, _) = status_line(HookState::Running, true, &Target::RightCtrl, t);
         assert!(s.starts_with("Paused"));
-        let (_, ok) = status_line(HookState::Failed, false, &Target::RightCtrl);
+        let (_, ok) = status_line(HookState::Failed, false, &Target::RightCtrl, t);
         assert!(!ok);
     }
 
     #[test]
     fn status_launch_without_path() {
-        let (s, _) = status_line(HookState::Running, false, &Target::Launch(String::new()));
+        let t = Lang::En.strings();
+        let (s, _) = status_line(HookState::Running, false, &Target::Launch(String::new()), t);
         assert!(s.contains("choose a program"));
     }
 }

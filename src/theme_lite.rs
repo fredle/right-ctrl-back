@@ -46,3 +46,33 @@ pub fn card(p: Palette) -> egui::Frame {
         .corner_radius(10)
         .inner_margin(egui::Margin::symmetric(16, 12))
 }
+
+/// Adds Windows' East Asian fonts for the given display languages (egui's
+/// built-in fonts have no CJK glyphs). The built-in fonts stay first.
+pub fn install_fonts(ctx: &egui::Context, languages: &[crate::i18n::Lang]) {
+    let dir = std::path::PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts");
+    let mut fonts = egui::FontDefinitions::default();
+    for lang in languages {
+        let found = lang.system_fonts().iter().find_map(|(file, shift)| {
+            if fonts.font_data.contains_key(*file) {
+                return Some(*file);
+            }
+            let bytes = std::fs::read(dir.join(file)).ok()?;
+            let data = egui::FontData::from_owned(bytes).tweak(egui::FontTweak {
+                y_offset_factor: *shift,
+                ..Default::default()
+            });
+            fonts.font_data.insert((*file).to_owned(), std::sync::Arc::new(data));
+            Some(*file)
+        });
+        if let Some(file) = found {
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                let list = fonts.families.entry(family).or_default();
+                if !list.iter().any(|n| n == file) {
+                    list.push(file.to_owned());
+                }
+            }
+        }
+    }
+    ctx.set_fonts(fonts);
+}

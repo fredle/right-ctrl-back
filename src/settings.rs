@@ -19,6 +19,9 @@ pub struct Settings {
     /// Launch hidden in the tray at sign-in.
     #[serde(default = "default_true")]
     pub start_with_windows: bool,
+    /// Display language; `None` follows Windows.
+    #[serde(default)]
+    pub language: Option<crate::i18n::Lang>,
 }
 
 fn default_true() -> bool {
@@ -32,6 +35,7 @@ impl Default for Settings {
             last_update_check: 0,
             target: crate::keys::Target::default(),
             start_with_windows: true,
+            language: None,
         }
     }
 }
