@@ -42,8 +42,9 @@ uninstalling removes it. Nothing else is written.
 ## Privacy
 
 - No telemetry, no accounts.
-- The only network call is the update check against GitHub Releases, about once a day,
-  which can be switched off with the "Automatically update" checkbox.
+- The app checks for new versions about once a day, which can be switched off with
+  the "Automatically update" checkbox. 0.1.2 asks GitHub Releases; later versions ask our download server, dl.highbough.org, which may log your IP address.
+- A feedback note is sent to feedback.highbough.org only when you press Send.
 - The key tester lists keys only while it is switched on, in memory only, and is cleared
   when you stop it or close the window.
 

@@ -58,7 +58,7 @@ Utilities & tools / System utilities (alternative: Productivity)
 
 Stored locally: your chosen key target and the auto-update and start-with-Windows settings, in `%LOCALAPPDATA%\RightCtrlBack\settings.json`, plus a per-user startup entry while "Start with Windows" is on. Keystrokes are never saved or sent anywhere; the key tester shows keys only while switched on, in memory only.
 
-Network: one check for new versions against GitHub Releases about once a day, which can be turned off in the app. No telemetry, no analytics, no accounts, no ads.
+Network: one check for new versions about once a day, which can be turned off in the app. 0.1.2 asks GitHub Releases; later versions ask our download server, dl.highbough.org, which may log your IP address. No telemetry, no analytics, no accounts, no ads.
 
 Feedback: the "What would make this better?" link in the window lets you send the developer a short note. Only the note, the app's name and version, and the platform are sent, to the developer's server at feedback.highbough.org, and only when you press Send. No name, email address or device identifier is sent, and the server does not keep IP addresses. Notes are used only to improve the app and are never shared or sold.
 
