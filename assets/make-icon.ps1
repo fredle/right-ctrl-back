@@ -1,22 +1,18 @@
 # Draws this app's icon and writes, next to this script:
-#   app.ico            the app icon: rounded tile, multi-size PNG-in-ICO
-#   store-logo.png     the Store's 1:1 logo, 1080 px, full-bleed square
-#   icon-preview.png   the tile at 256 px, to look at
-#   icon-preview-32.png  the tile at 32 px, to check it still reads when small
-#   icon-64.rgba       the window icon, read by src/app.rs at compile time
+#   app.ico              the app icon, multi-size PNG-in-ICO
+#   store-logo.png       the Store's 1:1 logo, 1080 px, full-bleed square
+#   icon-preview.png     the icon at 256 px, to look at
+#   icon-preview-32.png  the icon at 32 px, to check it still reads when small
+#   icon-64.rgba         the window icon, read by src/app.rs at compile time
 #
 #   pwsh -NoProfile -File assets/make-icon.ps1
 #
-# The build stage owns the two colours and Draw-Mark below. Everything under
-# "Factory plumbing" stays as it is.
+# Owned by Graphics (app-factory). Everything is drawn here: no outside artwork.
 
 Add-Type -AssemblyName System.Drawing
 
-# The tile's gradient, top-left to bottom-right: the app's accent, lighter to
-# deeper. Keep them close in hue; the mark on top is white.
-$TileTop    = [System.Drawing.Color]::FromArgb(255, 46,143,196)
-$TileBottom = [System.Drawing.Color]::FromArgb(255, 16,84,140)
-
+function C([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
+function Br([string]$hex) { [System.Drawing.SolidBrush]::new((C $hex)) }
 function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
     $d = [math]::Min($r * 2, [math]::Min($w, $h))
@@ -27,51 +23,81 @@ function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$
     $p.CloseFigure()
     $p
 }
-
-# Right Ctrl Back's mark: a key cap with a back arrow, Right Ctrl acting as Back.
-function Draw-Mark($g, [single]$left, [single]$top, [single]$size) {
-    $white = [System.Drawing.Color]::White
-    $pen = [System.Drawing.Pen]::new($white, [single]($size * 0.09))
-    $pen.LineJoin = 'Round'
-    $g.DrawPath($pen, (New-RoundRect ($left + $size * 0.03) ($top + $size * 0.16) ($size * 0.94) ($size * 0.68) ($size * 0.16)))
-    $pen.Dispose()
-    $b = [System.Drawing.SolidBrush]::new($white)
-    $cx = $left + $size * 0.5; $cy = $top + $size * 0.5
-    $head = [System.Drawing.PointF[]]@(
-        [System.Drawing.PointF]::new($left + $size * 0.24, $cy),
-        [System.Drawing.PointF]::new($left + $size * 0.46, $cy - $size * 0.17),
-        [System.Drawing.PointF]::new($left + $size * 0.46, $cy + $size * 0.17))
-    $g.FillPolygon($b, $head)
-    $g.FillRectangle($b, [single]($left + $size * 0.44), [single]($cy - $size * 0.065), [single]($size * 0.30), [single]($size * 0.13))
-    $b.Dispose()
+function Fill-Oval($g, [string]$hex, $cx, $cy, $rx, $ry) {
+    $b = Br $hex; $g.FillEllipse($b, [single]($cx - $rx), [single]($cy - $ry), [single](2 * $rx), [single](2 * $ry)); $b.Dispose()
+}
+function Fill-Box($g, [string]$hex, $x, $y, $w, $h, $r) {
+    $b = Br $hex; $g.FillPath($b, (New-RoundRect $x $y $w $h $r)); $b.Dispose()
 }
 
-# ------------------------------------------------------- Factory plumbing
-
-function New-IconBitmap([int]$size, [bool]$rounded) {
+# $rounded: an icon for Windows (else the full-bleed Store square).
+# $small: 32 px and under, fewer and bigger shapes.
+function New-IconBitmap([int]$size, [bool]$rounded, [bool]$small = $false) {
     $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
     $g.PixelOffsetMode = 'HighQuality'
     $g.Clear([System.Drawing.Color]::Transparent)
-    $s = [single]$size
-    $brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
-        [System.Drawing.PointF]::new(0, 0), [System.Drawing.PointF]::new($s, $s), $TileTop, $TileBottom)
-    if ($rounded) { $g.FillPath($brush, (New-RoundRect 0 0 $s $s ($s * 0.22))) }
-    else { $g.FillRectangle($brush, 0, 0, $s, $s) }
-    # The mark sits in the middle 60% of the tile, or 50% of the full-bleed
-    # logo, which the Store crops and overlays more tightly.
-    $span = if ($rounded) { 0.60 } else { 0.50 }
-    $markSize = $s * $span
-    $origin = ($s - $markSize) / 2
-    Draw-Mark $g ([single]$origin) ([single]$origin) ([single]$markSize)
+    # Everything below is laid out on a 1024 x 1024 board.
+    $g.ScaleTransform([single]($size / 1024), [single]($size / 1024))
+    Draw-Icon $g $rounded $small
     $g.Dispose()
     $bmp
 }
 
+# An amber key cap dropping back into its place on a dark keyboard, marked
+# with a "back" arrow: the key you lost, returned.
+function Draw-Cap($g, [bool]$small) {
+    # Skirt, then the top face, then the arrow.
+    Fill-Box $g '#4A2C08' 150 168 724 712 150
+    Fill-Box $g '#C9771A' 182 200 660 648 122
+    Fill-Box $g '#FFC24D' 232 214 560 512 100
+    $w = @(78, 112)[[int]$small]
+    $pen = [System.Drawing.Pen]::new((C '#2B1B06'), [single]$w)
+    $pen.StartCap = 'Round'; $pen.EndCap = 'Flat'; $pen.LineJoin = 'Round'
+    $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $path.AddLine(400, 590, 560, 590)
+    $path.AddArc(450, 370, 220, 220, 90, -180)
+    $path.AddLine(560, 370, 470, 370)
+    $g.DrawPath($pen, $path)
+    $pen.Dispose()
+    $b = Br '#2B1B06'
+    $h = @(122, 156)[[int]$small]
+    $g.FillPolygon($b, [System.Drawing.PointF[]]@(
+        [System.Drawing.PointF]::new(306, 370),
+        [System.Drawing.PointF]::new(478, (370 - $h)),
+        [System.Drawing.PointF]::new(478, (370 + $h))))
+    $b.Dispose()
+}
+
+function Draw-Icon($g, [bool]$rounded, [bool]$small) {
+    if (-not $rounded) {
+        # Store square: the cap among the grey keys of a keyboard.
+        $g.Clear((C '#1B1F27'))
+        foreach ($k in @(@(-170,-150), @(232,-150), @(634,-150), @(-286,252), @(-170,654), @(232,830), @(634,830), @(918,252), @(918,654))) {
+            Fill-Box $g '#2C3240' $k[0] $k[1] 372 372 70
+            Fill-Box $g '#3A4152' ($k[0] + 34) ($k[1] + 22) 304 290 52
+        }
+        Fill-Box $g '#0C0E12' 196 250 632 632 110
+        $g.TranslateTransform(512, 488); $g.RotateTransform(-9); $g.ScaleTransform(0.86, 0.86); $g.TranslateTransform(-512, -524)
+        Draw-Cap $g $false
+        return
+    }
+    if ($small) {
+        $g.TranslateTransform(512, 512); $g.ScaleTransform(1.34, 1.34); $g.TranslateTransform(-512, -524)
+        Draw-Cap $g $true
+        return
+    }
+    # The empty socket, and the tilted cap above it.
+    Fill-Box $g '#232936' 92 612 840 372 120
+    Fill-Box $g '#0C0E12' 188 668 648 236 80
+    $g.TranslateTransform(512, 424); $g.RotateTransform(-9); $g.ScaleTransform(1.04, 1.04); $g.TranslateTransform(-512, -524)
+    Draw-Cap $g $false
+}
+
 function Get-Scaled([int]$size) {
     # Draw large and scale down so small sizes stay smooth.
-    $big = New-IconBitmap ([math]::Max($size * 4, 256)) $true
+    $big = New-IconBitmap ([math]::Max($size * 4, 256)) $true ($size -le 32)
     $small = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($small)
     $g.InterpolationMode = 'HighQualityBicubic'
